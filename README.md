@@ -8,6 +8,30 @@ VajraRV runs a compiled RV32 firmware image on a SystemVerilog pipeline. The dem
 
 Task A sleeps for two ticks. Task B counts continuously without calling the kernel. A machine timer interrupt brings the scheduler back, and A checks that B made progress. The test repeats three times before reporting success.
 
+## What runs where?
+
+Start at the left with the C program. Follow the arrows to see how a character printed by a task reaches your terminal.
+
+```mermaid
+flowchart LR
+    F["C tasks + startup assembly<br/>FreeRTOS kernel and port"] -->|GCC| E["os.elf"]
+    E -->|objcopy| H["os.hex"]
+    subgraph SIM["Verilator simulation · sim/tb.sv"]
+        R["128 KiB RAM"] -->|insn| C["VajraRV<br/>rtl/core.sv"]
+        C -->|pc| R
+        C <-->|loads and stores| R
+        T["64-bit timer"] -->|timer_irq| C
+        C -->|compare writes| T
+        C -->|store to 0x10000000| U["UART console"]
+    end
+    H -->|readmemh| R
+    U --> STD["Terminal"]
+```
+
+For example, [the UART function](fw/main.c#L17-L19) writes one character per store. [The testbench](sim/tb.sv#L43-L58) recognizes the address and prints the low byte. The same CPU executes both the task and the kernel.
+
+**Choose a starting point** · [Trace a load through the pipeline](HARDWARE.md#one-load-five-stages) · [See a real task switch](#follow-a-task-switch) · [Look up a peripheral address](HARDWARE.md#simulation-bus)
+
 ## Run it
 
 Tested on Debian 13 with Verilator 5.032, GCC 14.2 and GNU binutils 2.44. The riscv64 toolchain also targets RV32 with the ILP32 ABI.
@@ -47,20 +71,49 @@ These counters describe the full boot through the exit store, including startup 
 
 ## Follow a task switch
 
+Why does the console print **B: busy loop** only once? [Worker B](fw/main.c) prints before entering its loop. When it gets the CPU back, it continues inside that loop. The monitor checks the shared counter to confirm that B ran during each sleep.
+
 ```mermaid
 sequenceDiagram
-    participant A as Monitor (priority 2)
-    participant K as FreeRTOS
-    participant B as Worker (priority 1)
-    A->>K: vTaskDelay(2)
-    K->>B: Restore worker registers
-    B->>B: Increment work
-    B-->>K: Timer trap on each tick
-    K->>A: Restore monitor when due
-    A->>A: Check work advanced
+    participant A as Monitor A
+    participant K as FreeRTOS trap handler
+    participant B as Worker B
+    participant T as Hardware timer
+    A->>K: Block for two ticks and yield via ECALL
+    K->>B: MRET starts B at 0x58
+    B->>B: Load, increment and store work
+    T->>K: Tick 1 interrupts B
+    K->>B: A is still asleep, resume at 0x74
+    B->>B: Keep counting
+    T->>K: Tick 2 interrupts B
+    K->>A: A is ready and has higher priority, resume at 0xB18
+    A->>A: Check that work changed
 ```
 
-Open the trace with GTKWave and search for the first rising edge of `irq_taken`. Compare `epc` with the interrupted fetch PC, follow the redirect to `vector`, then inspect the return through MRET. Match addresses to symbols with `riscv64-unknown-elf-objdump -d build/os.elf`.
+### Evidence from the waveform
+
+These samples come from the first sleep in the GCC 14.2 reference build. The left column is the testbench cycle counter, which advances every clock. One FreeRTOS tick spans 10,000 clocks. Addresses can move when the compiler changes.
+
+| `tb.ticks` | Signal at the clock boundary | What happened |
+| ---: | --- | --- |
+| 48,883 | `xv && ecall`, `xp = 0xB14` | A yields inside the kernel delay path. |
+| 49,033 | `xv && mret`, `epc = 0x58` | The port has loaded B’s initial context. |
+| 58,508 | `irq_taken`, `pc = 0x74` | The CPU accepts the first timer interrupt. |
+| 58,666 | `xv && mret`, `epc = 0x74` | B resumes at the load in its loop. |
+| 68,507 | `irq_taken`, `pc = 0x74` | The second interrupt also catches B at the load. |
+| 68,764 | `xv && mret`, `epc = 0xB18` | The return address now belongs to A, four bytes past its ECALL. |
+
+**The key observation is the last row.** Hardware saved B’s PC on entry. The [FreeRTOS port](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/dbf70559b27d39c1fdb68dfb9a32140b6a6777a0/portable/GCC/RISC-V/portASM.S) restored A’s saved PC before returning. That change is how you can see the scheduler’s decision on the CPU pins and internal signals.
+
+### Reproduce the observation
+
+```sh
+make trace
+riscv64-unknown-elf-objdump -d build/os.elf > build/os.dis
+gtkwave build/core.vcd
+```
+
+GTKWave is an optional viewer. Add `tb.ticks` in decimal and `tb.cpu.pc`, `xp`, `epc`, `cause` and `vector` in hexadecimal. Add `irq_taken`, `xv`, `ecall` and `mret` as bits. Find the second pulse of `irq_taken`. Step over the next rising clock edge to see `cause = 0x80000007` and the fetch PC at the trap vector. Move to the next valid MRET and look up its `epc` in `build/os.dis`.
 
 ## Scope and license
 
