@@ -14,3 +14,6 @@
 #define INCLUDE_vTaskDelay 1
 #define configASSERT(x) do { if (!(x)) *(volatile unsigned *)0x10000004 = 2; } while (0)
 #define configUSE_PORT_OPTIMISED_TASK_SELECTION 0
+#ifdef VAJRA_SYNC
+#define configUSE_MUTEXES 1
+#endif

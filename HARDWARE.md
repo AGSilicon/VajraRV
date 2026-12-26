@@ -98,7 +98,7 @@ The linker may warn about an RWX segment because code and data share RAM. There 
 ## Firmware path
 
 1. The simulator loads the word-addressed hex image. [Startup](fw/start.S) sets SP at the top of RAM, clears BSS and installs the kernel trap handler. Link relaxation is disabled so startup needs no global pointer initialization.
-2. [The application](fw/main.c) allocates two stacks from heap_4. The kernel uses its own interrupt stack. The configured 10 MHz clock and 1 kHz tick give 10,000 cycles per tick.
+2. [The application](applications/multitasking/main.c) allocates two stacks from heap_4. The kernel uses its own interrupt stack. The configured 10 MHz clock and 1 kHz tick give 10,000 cycles per tick.
 3. The upstream port programs the compare register and starts the highest-priority ready task. The monitor blocks through the kernel yield path. Each timer trap updates the tick count. A successful exit requires progress during every sleep.
 
 ## Boundaries

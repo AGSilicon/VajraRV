@@ -28,7 +28,7 @@ flowchart LR
     U --> STD["Terminal"]
 ```
 
-For example, [the UART function](fw/main.c#L17-L19) writes one character per store. [The testbench](sim/tb.sv#L43-L58) recognizes the address and prints the low byte. The same CPU executes both the task and the kernel.
+For example, [the UART function](drivers/board.h#L5-L7) writes one character per store. [The testbench](sim/tb.sv#L43-L58) recognizes the address and prints the low byte. The same CPU executes both the task and the kernel.
 
 **Choose a starting point** · [Trace a load through the pipeline](HARDWARE.md#one-load-five-stages) · [See a real task switch](#follow-a-task-switch) · [Look up a peripheral address](HARDWARE.md#simulation-bus)
 
@@ -46,7 +46,17 @@ make test
 
 For an existing checkout, run `git submodule update --init` first. The standalone source archive already includes the kernel. Use `make clean` after changing toolchains or kernel versions.
 
-## What to expect
+## Choose an application
+
+```sh
+make list
+make run APP=producer_consumer
+make run APP=custom_app TRACE=1
+```
+
+[Explore all seven examples and write your own](applications/README.md). Each run builds a separate firmware image for the same simulated CPU. The waveform walkthrough below uses the default `multitasking` image.
+
+## What to expect from make boot
 
 ```text
 VajraRV | FreeRTOS V11.1.0
@@ -67,11 +77,11 @@ These counters describe the full boot through the exit store, including startup 
 | `make isa` | Directed assembly checks for division, high products, forwarding, byte lanes, GPIO, ECALL and trap return |
 | `make boot` | FreeRTOS V11.1.0 with the upstream GCC RISC-V port |
 | `make trace` | Same boot with waveform capture in `build/core.vcd` |
-| `make test` | Both directed tests and kernel boot |
+| `make test` | Directed ISA test and all seven bundled applications |
 
 ## Follow a task switch
 
-Why does the console print **B: busy loop** only once? [Worker B](fw/main.c) prints before entering its loop. When it gets the CPU back, it continues inside that loop. The monitor checks the shared counter to confirm that B ran during each sleep.
+Why does the console print **B: busy loop** only once? [Worker B](applications/multitasking/main.c) prints before entering its loop. When it gets the CPU back, it continues inside that loop. The monitor checks the shared counter to confirm that B ran during each sleep.
 
 ```mermaid
 sequenceDiagram
