@@ -1,0 +1,18 @@
+name: RTL
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  simulation:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 10
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y python3 git ca-certificates make g++ verilator gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: make test
