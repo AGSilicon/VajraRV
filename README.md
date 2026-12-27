@@ -1,12 +1,80 @@
-# VajraRV
+![VajraRV · Five-stage RISC-V processor · SystemVerilog, FreeRTOS and Verilator](docs/vajrarv.svg)
 
-**A five-stage RISC-V processor that boots FreeRTOS in RTL simulation.**
+[![RTL simulation](https://github.com/AGSilicon/VajraRV/actions/workflows/rtl.yml/badge.svg?branch=main)](https://github.com/AGSilicon/VajraRV/actions/workflows/rtl.yml)
+[![ISA target](https://img.shields.io/badge/Target-RV32IM-087f77)](rtl/core.sv)
+[![Kernel](https://img.shields.io/badge/FreeRTOS-V11.1.0-17668b)](applications/README.md)
+[![License](https://img.shields.io/badge/License-Apache_2.0-475569)](LICENSE)
 
-[Core](rtl/core.sv) · [Simulation platform](sim/tb.sv) · [Firmware](fw/main.c) · [Hardware guide](HARDWARE.md) · [CI](.github/workflows/rtl.yml)
+**VajraRV boots FreeRTOS on a five-stage SystemVerilog CPU.** Run seven C applications in Verilator, then follow a single instruction from a RAM read to register writeback.
 
-VajraRV runs a compiled RV32 firmware image on a SystemVerilog pipeline. The demo asks a concrete question. Can the kernel regain control from a task that never yields?
+[Quick start](#run-it) · [Applications](#choose-an-application) · [CPU design](HARDWARE.md) · [RTL](rtl/core.sv) · [Testbench](sim/tb.sv) · [Waveform walkthrough](#evidence-from-the-waveform)
 
-Task A sleeps for two ticks. Task B counts continuously without calling the kernel. A machine timer interrupt brings the scheduler back, and A checks that B made progress. The test repeats three times before reporting success.
+## Can a task take over the CPU forever?
+
+The [worker](applications/multitasking/main.c) increments a counter in an infinite loop. It never yields. Every two timer ticks, a higher-priority monitor wakes up and checks that the counter advanced. Follow the [return address in the waveform](#evidence-from-the-waveform) to see exactly when FreeRTOS switches tasks.
+
+| Reference boot | Clock cycles | Instructions retired | Timer interrupts |
+| :--- | ---: | ---: | ---: |
+| `make boot` | **108,893** | **70,132** | **6** |
+
+## Run it
+
+Tested on Debian 13 with Verilator 5.032, GCC 14.2 and GNU binutils 2.44. The riscv64 toolchain also targets RV32 with the ILP32 ABI.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y git make g++ python3 verilator gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf
+git clone --recurse-submodules https://github.com/AGSilicon/VajraRV.git
+cd VajraRV
+make test
+```
+
+For an existing checkout, run `git submodule update --init` first. Use a recursive Git clone to include the kernel submodule. Use `make clean` after changing toolchains or kernel versions.
+
+## Choose an application
+
+```sh
+make list
+make run APP=producer_consumer
+make run APP=custom_app TRACE=1
+```
+
+| Example | What you can observe |
+| --- | --- |
+| [`hello_world`](applications/hello_world/main.c) | Print from your first task |
+| [`multitasking`](applications/multitasking/main.c) | Preempt a worker that never yields |
+| [`producer_consumer`](applications/producer_consumer/main.c) | Pass six samples through two queue slots |
+| [`semaphore`](applications/semaphore/main.c) | Wake a reader with a sensor event |
+| [`mutex`](applications/mutex/main.c) | Watch two tasks contend for one lock |
+| [`traffic_light`](applications/traffic_light/main.c) | Drive simulated GPIO on a schedule |
+| [`custom_app`](applications/custom_app/main.c) | Write your own task and capture a waveform |
+
+[Explore all seven examples and write your own](applications/README.md). Each run builds a separate firmware image for the same simulated CPU. The waveform walkthrough below uses the default `multitasking` image.
+
+## Boot log
+
+Run `make boot` to watch the monitor wake up three times.
+
+```text
+VajraRV | FreeRTOS V11.1.0
+A: sleep
+B: busy loop
+A: resumed
+A: sleep
+A: resumed
+A: sleep
+A: resumed
+PASS cycles=108893 retired=70132 timer_irqs=6
+```
+
+These counters describe the full boot through the exit store, including startup and scheduling. Different compiler versions can change the counts. The simulator checks the exit code and interrupt count, with a two-million-cycle watchdog.
+
+| Command | What it exercises |
+| --- | --- |
+| `make isa` | Directed assembly checks for division, high products, forwarding, byte lanes, GPIO, ECALL and trap return |
+| `make boot` | FreeRTOS V11.1.0 with the upstream GCC RISC-V port |
+| `make trace` | Same boot with waveform capture in `build/core.vcd` |
+| `make test` | Directed ISA test and all seven bundled applications |
 
 ## What runs where?
 
@@ -29,55 +97,6 @@ flowchart LR
 ```
 
 For example, [the UART function](drivers/board.h#L5-L7) writes one character per store. [The testbench](sim/tb.sv#L43-L58) recognizes the address and prints the low byte. The same CPU executes both the task and the kernel.
-
-**Choose a starting point** · [Trace a load through the pipeline](HARDWARE.md#one-load-five-stages) · [See a real task switch](#follow-a-task-switch) · [Look up a peripheral address](HARDWARE.md#simulation-bus)
-
-## Run it
-
-Tested on Debian 13 with Verilator 5.032, GCC 14.2 and GNU binutils 2.44. The riscv64 toolchain also targets RV32 with the ILP32 ABI.
-
-```sh
-sudo apt-get update
-sudo apt-get install -y git make g++ python3 verilator gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf
-git clone --recurse-submodules https://github.com/AGSilicon/VajraRV.git
-cd VajraRV
-make test
-```
-
-For an existing checkout, run `git submodule update --init` first. The standalone source archive already includes the kernel. Use `make clean` after changing toolchains or kernel versions.
-
-## Choose an application
-
-```sh
-make list
-make run APP=producer_consumer
-make run APP=custom_app TRACE=1
-```
-
-[Explore all seven examples and write your own](applications/README.md). Each run builds a separate firmware image for the same simulated CPU. The waveform walkthrough below uses the default `multitasking` image.
-
-## What to expect from make boot
-
-```text
-VajraRV | FreeRTOS V11.1.0
-A: sleep
-B: busy loop
-A: resumed
-A: sleep
-A: resumed
-A: sleep
-A: resumed
-PASS cycles=108893 retired=70132 timer_irqs=6
-```
-
-These counters describe the full boot through the exit store, including startup and scheduling. Different compiler versions can change the counts. The simulator checks the exit code and interrupt count, with a two-million-cycle watchdog.
-
-| Command | What it exercises |
-| --- | --- |
-| `make isa` | Directed assembly checks for division, high products, forwarding, byte lanes, GPIO, ECALL and trap return |
-| `make boot` | FreeRTOS V11.1.0 with the upstream GCC RISC-V port |
-| `make trace` | Same boot with waveform capture in `build/core.vcd` |
-| `make test` | Directed ISA test and all seven bundled applications |
 
 ## Follow a task switch
 
